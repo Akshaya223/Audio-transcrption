@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Transcription Result</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet"/>
+  <style>
+    :root {
+      --primary: #6A0DAD;
+      --background: #f0f2f5;
+      --white: #fff;
+      --text: #333;
+      --accent: #8236CB;
+    }
+
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: var(--background);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+    }
+
+    .card {
+      background-color: var(--white);
+      padding: 40px;
+      width: 600px;
+      border-radius: 20px;
+      box-shadow: 0 12px 24px rgba(0, 0, 0, 0.08);
+      text-align: center;
+    }
+
+    h1 {
+      font-size: 24px;
+      margin-bottom: 10px;
+    }
+
+    .lang {
+      font-size: 14px;
+      color: gray;
+      margin-bottom: 20px;
+    }
+
+    textarea {
+      width: 100%;
+      height: 180px;
+      padding: 12px;
+      font-size: 15px;
+      border: 1px solid #ccc;
+      border-radius: 8px;
+      resize: none;
+      background-color: #fafafa;
+      margin-bottom: 20px;
+    }
+
+    audio {
+      width: 100%;
+      margin: 15px 0;
+    }
+
+    select {
+      padding: 8px;
+      border-radius: 6px;
+      font-size: 15px;
+      margin-bottom: 20px;
+    }
+
+    .buttons {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      padding: 10px 20px;
+      background-color: var(--primary);
+      color: white;
+      border: none;
+      border-radius: 8px;
+      text-decoration: none;
+      font-weight: 600;
+      transition: background 0.3s;
+    }
+
+    .btn:hover {
+      background-color: var(--accent);
+    }
+
+    .footer {
+      margin-top: 20px;
+      font-size: 13px;
+      color: #888;
+    }
+
+    .back {
+      margin-top: 15px;
+      display: inline-block;
+      color: var(--primary);
+      text-decoration: none;
+      font-size: 15px;
+    }
+
+    .back:hover {
+      text-decoration: underline;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="card">
+    <h1>Transcription Result</h1>
+    <div class="lang"><strong>Detected Language:</strong> <span id="lang-label">{{ language }}</span></div>
+
+    <audio controls>
+      <source src="{{ url_for('uploaded_file', filename=wav_file) }}" type="audio/x-wav">
+    </audio>
+
+    <textarea id="transcription-box" readonly>{{ transcription }}</textarea>
+
+    <select id="language-select">
+      <option value="">-- Translate to --</option>
+    </select>
+
+    <div class="buttons">
+      <a href="#" class="btn" id="download-btn">Download .txt</a>
+      <a href="#" class="btn" id="download-srt">Download .srt</a>
+    </div>
+
+    <a href="/" class="back">← Back to Upload</a>
+    <div class="footer">EchoChasers</div>
+  </div>
+
+<script>
+  const dropdown = document.getElementById("language-select");
+  const textarea = document.getElementById("transcription-box");
+  const langLabel = document.getElementById("lang-label");
+  const originalText = {{ transcription | tojson }};
+  const originalSegments = {{ segments | tojson }};
+  let latestSegments = originalSegments;
+
+  fetch("{{ url_for('static', filename='languages.json') }}")
+    .then(res => res.json())
+    .then(languages => {
+      const sortedKeys = Object.keys(languages).sort((a, b) => languages[a].localeCompare(languages[b]));
+      for (const code of sortedKeys) {
+        const option = document.createElement("option");
+        option.value = code;
+        option.textContent = languages[code];
+        dropdown.appendChild(option);
+      }
+    });
+
+  dropdown.addEventListener("change", () => {
+    const lang = dropdown.value;
+    if (!lang) {
+      textarea.value = originalText;
+      langLabel.innerText = "{{ language }}";
+      latestSegments = originalSegments;
+      return;
+    }
+
+    fetch("/translate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: originalText,
+        lang: lang,
+        segments: originalSegments
+      })
+    })
+    .then(res => res.json())
+    .then(data => {
+      textarea.value = data.translated;
+      langLabel.innerText = data.lang_name;
+      latestSegments = data.segments;
+    });
+  });
+
+  function formatTimestamp(seconds) {
+    const h = String(Math.floor(seconds / 3600)).padStart(2, '0');
+    const m = String(Math.floor((seconds % 3600) / 60)).padStart(2, '0');
+    const s = String(Math.floor(seconds % 60)).padStart(2, '0');
+    const ms = String(Math.floor((seconds - Math.floor(seconds)) * 1000)).padStart(3, '0');
+    return `${h}:${m}:${s},${ms}`;
+  }
+
+  document.getElementById("download-srt").addEventListener("click", () => {
+    let srt = "";
+    latestSegments.forEach((seg, idx) => {
+      srt += `${idx + 1}\n${formatTimestamp(seg.start)} --> ${formatTimestamp(seg.end)}\n${seg.text.trim()}\n\n`;
+    });
+
+    const blob = new Blob([srt], { type: "text/plain" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "translated_subtitles.srt";
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  document.getElementById("download-btn").addEventListener("click", function () {
+    const text = textarea.value;
+    const blob = new Blob([text], { type: "text/plain" });
+    const url = window.URL.createObjectURL(blob);
+
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "transcript.txt";
+    a.click();
+
+    window.URL.revokeObjectURL(url);
+  });
+</script>
+
+</body>
+</html>
